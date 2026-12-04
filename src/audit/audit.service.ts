@@ -2,6 +2,20 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditAction } from '../common/audit.actions.js';
 
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
+
+export interface AuditFilters {
+  page?: number;
+  limit?: number;
+  /** Recherche libre : détails, e-mail, nom ou prénom de l'utilisateur */
+  q?: string;
+  /** Liste d'actions autorisées (tableau vide = aucun résultat) */
+  actions?: string[];
+  from?: Date;
+  to?: Date;
+}
+
 @Injectable()
 export class AuditService {
   private readonly logger = new Logger(AuditService.name);
@@ -25,14 +39,50 @@ export class AuditService {
     );
   }
 
-  async findAll(page: number = 1) {
-    const limit = 8;
+  async findAll(filters: AuditFilters = {}) {
+    const limit = Math.min(Math.max(filters.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+    const page = Math.max(filters.page ?? 1, 1);
     const skip = (page - 1) * limit;
 
+    const { q, actions, from, to } = filters;
+
+    // Chaque critère est optionnel ; les ternaires évitent de spreader des valeurs non-objet.
+    const where = {
+      ...(actions !== undefined ? { action: { in: actions } } : {}),
+      ...(from || to
+        ? {
+            createdAt: {
+              ...(from ? { gte: from } : {}),
+              ...(to ? { lte: to } : {}),
+            },
+          }
+        : {}),
+      ...(q
+        ? {
+            // `mode: 'insensitive'` : PostgreSQL / MongoDB. Sur MySQL, retire-le
+            // (la collation est déjà insensible à la casse) ; non supporté sur SQLite.
+            OR: [
+              { details: { contains: q, mode: 'insensitive' as const } },
+              {
+                user: {
+                  OR: [
+                    { email: { contains: q, mode: 'insensitive' as const } },
+                    { nom: { contains: q, mode: 'insensitive' as const } },
+                    { prenom: { contains: q, mode: 'insensitive' as const } },
+                  ],
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
     const [total, data] = await Promise.all([
-      this.prisma.auditLog.count(),
+      this.prisma.auditLog.count({ where }),
       this.prisma.auditLog.findMany({
-        orderBy: { createdAt: 'desc' },
+        where,
+        // `id` en second critère : pagination stable quand plusieurs entrées ont le même createdAt
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: limit,
         include: {

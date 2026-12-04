@@ -74,6 +74,36 @@ export class MailService implements OnModuleInit {
     });
   }
 
+  // ─── Rejet d'un mémoire ──────────────────────────────────────
+  async sendMemoireRejectedEmail(
+    to: string,
+    prenom: string,
+    titre: string,
+    motif: string,
+  ): Promise<void> {
+    const e = (s: string) => this.escapeHtml(s);
+    await this.deliver({
+      to,
+      subject: "Votre mémoire n'a pas été validé",
+      html: `
+        <p>Bonjour ${e(prenom)},</p>
+        <p>Après modération, votre mémoire <strong>« ${e(titre)} »</strong> n'a pas pu être validé pour le motif suivant :</p>
+        <blockquote style="margin:12px 0;padding:8px 12px;border-left:3px solid #ccc;white-space:pre-wrap">${e(motif)}</blockquote>
+        <p>Vous pouvez corriger les points signalés et le soumettre à nouveau.</p>
+      `,
+      text: `Bonjour ${prenom},\n\nVotre mémoire « ${titre} » n'a pas pu être validé.\n\nMotif : ${motif}\n\nVous pouvez corriger les points signalés et le soumettre à nouveau.`,
+    });
+  }
+
+private escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
   // ─── Envoi commun ────────────────────────────────────────────
   private async deliver({ to, subject, html, text }: MailPayload): Promise<void> {
     try {

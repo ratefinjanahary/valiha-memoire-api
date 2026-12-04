@@ -11,11 +11,11 @@ import 'multer';
 import type { IFileStorage } from '../storage/storage.interface.js';
 import { FILE_STORAGE_SERVICE } from '../storage/storage.module.js';
 import { StatutMemoire, TypeDiplome, Memoire, Prisma } from '../generated/prisma/client.js';
-import { PDFParse } from 'pdf-parse';
 import { SubmitMemoireDto } from './dto/submit-memoire.dto.js';
 import { SearchMemoireDto } from './dto/search.memoire.dto.js';
 import { PopulariteQueryDto } from './dto/popularite.query.dto.js';
 import { AuditService } from '../audit/audit.service.js';
+import { MailService } from '../mail/mail.service.js';
 import { AuditAction } from '../common/audit.actions.js';
 import type { UpdateMemoireInput, ListModerationQuery } from './dto/memoire.validator.dto.js';
 import { ThesaurusKeywordService } from '../thesaurus/thesaurus-keyword.service.js';
@@ -33,6 +33,7 @@ export class MemoireService {
     private readonly auditService: AuditService,
     private readonly thesaurusKeywords: ThesaurusKeywordService,
     private readonly autoKeywords: AutoKeywordsService,
+    private readonly mailService: MailService,
   ) {}
 
   /**
@@ -148,29 +149,54 @@ export class MemoireService {
     
   }
 
-  /* updateStatus — branché sur l'audit */
-  async updateStatus(id: string, statut: StatutMemoire, motifRejet?: string, moderateurId?: string) {
-    const updated = await this.prisma.memoire.update({
-      where: { id },
-      data: {
-        statut,
-        motifRejet: statut === StatutMemoire.REJETTE ? motifRejet : null,
-      },
-    });
-
-    const action =
-      statut === StatutMemoire.VALIDE
-        ? AuditAction.VALIDATE_MEMOIRE
-        : statut === StatutMemoire.REJETTE
-          ? AuditAction.REJECT_MEMOIRE
-          : undefined;
-
-    if (action) {
-      this.auditService.log(action, moderateurId, `memoireId:${id}`);
-    }
-
-    return updated;
+/* updateStatus — branché sur l'audit + mail de rejet */
+async updateStatus(id: string, statut: StatutMemoire, motifRejet?: string, moderateurId?: string) {
+  const motif = motifRejet?.trim();
+  if (statut === StatutMemoire.REJETTE && !motif) {
+    throw new BadRequestException('Le motif de rejet est obligatoire');
   }
+
+  const existing = await this.prisma.memoire.findUnique({
+    where: { id },
+    select: {
+      statut: true,
+      titre: true,
+      soumisPar: { select: { email: true, prenom: true } },
+    },
+  });
+  if (!existing) throw new NotFoundException('Mémoire introuvable');
+
+  const updated = await this.prisma.memoire.update({
+    where: { id },
+    data: {
+      statut,
+      motifRejet: statut === StatutMemoire.REJETTE ? motif : null,
+    },
+  });
+
+  const action =
+    statut === StatutMemoire.VALIDE
+      ? AuditAction.VALIDATE_MEMOIRE
+      : statut === StatutMemoire.REJETTE
+        ? AuditAction.REJECT_MEMOIRE
+        : undefined;
+
+  if (action) {
+    this.auditService.log(action, moderateurId, `memoireId:${id}`);
+  }
+
+  // Mail au soumissionnaire, seulement à la transition vers REJETTE.
+  // Non bloquant : le rejet est déjà enregistré, un échec SMTP ne doit pas renvoyer une erreur au modérateur.
+  if (statut === StatutMemoire.REJETTE && existing.statut !== StatutMemoire.REJETTE) {
+    void this.mailService
+      .sendMemoireRejectedEmail(existing.soumisPar.email, existing.soumisPar.prenom, existing.titre, motif!)
+      .catch((err: Error) =>
+        this.logger.warn(`Mail de rejet non envoyé (mémoire ${id}) : ${err.message}`),
+      );
+  }
+
+  return updated;
+}
 
   async getModerationList(query: ListModerationQuery) {
     const { statut, page, limit } = query;

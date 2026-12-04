@@ -8,6 +8,7 @@ import { LoginDto } from './dto/login.dto.js';
 import { UpdateProfileInput } from './dto/update-profile.dto.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuditAction } from '../common/audit.actions.js';
+import { User } from '../generated/prisma/client.js';
 
 @Injectable()
 export class AuthService {
@@ -44,20 +45,24 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { email: data.email },
     });
+
     if (!user || !user.isActif) {
       throw new UnauthorizedException('Identifiants invalides ou compte inactif');
     }
+
     const isPasswordValid = await bcrypt.compare(data.password, user.passwordHash);
     if (!isPasswordValid) {
       throw new UnauthorizedException('Identifiants invalides');
     }
+
     this.auditService.log(AuditAction.LOGIN, user.id, `email:${user.email}`);
 
     return this.generateToken(user);
   }
 
-  private generateToken(user: any) {
+  private generateToken(user: Pick<User, 'id' | 'email' | 'nom' | 'prenom' | 'role'>) {
     const payload = { email: user.email, sub: user.id, role: user.role };
+
     return {
       access_token: this.jwtService.sign(payload),
       user: {
