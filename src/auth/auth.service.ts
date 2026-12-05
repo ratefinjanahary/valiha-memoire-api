@@ -206,10 +206,19 @@ export class AuthService {
     return this.generateToken(updatedUser);
   }
 
-  async deleteUser(id: string, requesterId: string, isAdmin: boolean) {
+  async deleteUser(id: string, requesterId: string, isAdmin: boolean, password?: string) {
     const userExists = await this.prisma.user.findUnique({ where: { id } });
     if (!userExists) {
       throw new ConflictException("L'utilisateur n'existe pas");
+    }
+
+    if (requesterId === id) {
+      const isValid =
+        !!password && (await bcrypt.compare(password, userExists.passwordHash));
+      if (!isValid) {
+        // 400 et non 401 : évite que l'intercepteur axios déconnecte l'utilisateur
+        throw new BadRequestException('Mot de passe incorrect');
+      }
     }
 
     // Seul un admin ou l'utilisateur lui-même peut supprimer le compte

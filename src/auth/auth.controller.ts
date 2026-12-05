@@ -73,8 +73,9 @@ export class UsersController {
   async deleteUser(
     @Param('id') id: string,
     @Request() req: any,
+    @Body() body?: { password?: string },
   ) {
     const isAdmin = req.user.role === Role.ADMIN;
-    return this.authService.deleteUser(id, req.user.id, isAdmin);
+    return this.authService.deleteUser(id, req.user.id, isAdmin, body?.password);
   }
 }
